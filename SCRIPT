@@ -1,0 +1,1363 @@
+// ==UserScript==
+// @name         Ultimate Anti-Fingerprint Pro MAX
+// @namespace    https://github.com/securityscripts
+// @version      5.0
+// @description  Unbreakable fingerprint protection with auto-rotation and temporary permissions
+// @author       Security Expert
+// @match        *://*/*
+// @grant        unsafeWindow
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_registerMenuCommand
+// @grant        GM_notification
+// @run-at       document-start
+// ==/UserScript==
+
+(function() {
+    'use strict';
+    // To catch and ignore React errors:
+    window.onerror = function(message, source, lineno, colno, error) {
+    if (message.includes('Minified React error')) {
+        return true; // Suppress React errors
+    }
+    return false;
+};
+
+    // ======================
+    // 1. CONFIGURATION
+    // ======================
+    const config = {
+        protectionEnabled: true,
+        dataRotationInterval: 30, // minutes
+        tempPermissionDuration: 3, // hours
+        strictMode: false, // If true, blocks everything aggressively
+        defaultAction: 'spoof' // 'spoof', 'block', or 'allow'
+    };
+
+    // ======================
+    // 2. FINGERPRINT DATABASE
+    // ======================
+    const fingerprintMethods = {
+        // Navigator properties
+        'userAgent': 'User Agent',
+        'platform': 'Platform',
+        'appVersion': 'App Version',
+        'product': 'Product',
+        'productSub': 'Product Sub',
+        'vendor': 'Vendor',
+        'vendorSub': 'Vendor Sub',
+        'buildID': 'Build ID',
+        'hardwareConcurrency': 'CPU Cores',
+        'deviceMemory': 'Device Memory',
+        'maxTouchPoints': 'Max Touch Points',
+        'cookieEnabled': 'Cookies Enabled',
+        'doNotTrack': 'Do Not Track',
+        'language': 'Language',
+        'languages': 'Languages',
+        'onLine': 'Online Status',
+        'pdfViewerEnabled': 'PDF Viewer',
+        'webdriver': 'WebDriver',
+        'connection': 'Network Connection',
+
+        // Screen properties
+        'screen': 'Screen Resolution',
+        'colorDepth': 'Color Depth',
+        'pixelDepth': 'Pixel Depth',
+        'availWidth': 'Available Width',
+        'availHeight': 'Available Height',
+        'availTop': 'Available Top',
+        'availLeft': 'Available Left',
+        'devicePixelRatio': 'Pixel Ratio',
+
+        // WebGL/Canvas
+        'webgl': 'WebGL Fingerprint',
+        'canvas': 'Canvas Fingerprint',
+        'webglVendor': 'WebGL Vendor',
+        'webglRenderer': 'WebGL Renderer',
+        'webglParameters': 'WebGL Parameters',
+
+        // Audio/Video
+        'audioContext': 'AudioContext',
+        'audioData': 'Audio Data',
+        'mediaDevices': 'Media Devices',
+        'videoFormats': 'Video Formats',
+
+        // Sensors
+        'accelerometer': 'Accelerometer',
+        'gyroscope': 'Gyroscope',
+        'magnetometer': 'Magnetometer',
+        'orientation': 'Device Orientation',
+        'proximity': 'Proximity Sensor',
+        'ambientLight': 'Ambient Light',
+        'deviceMotion': 'Device Motion',
+        'deviceOrientation': 'Device Orientation',
+
+        // Time/Network
+        'timezone': 'Timezone',
+        'ipAddress': 'IP Address (WebRTC)',
+        'networkInfo': 'Network Information',
+        'performance': 'Performance Timing',
+
+        // Storage
+        'localStorage': 'LocalStorage',
+        'sessionStorage': 'SessionStorage',
+        'indexedDB': 'IndexedDB',
+        'cookies': 'Cookies',
+        'cache': 'Cache API',
+        'serviceWorker': 'Service Workers',
+
+        // Other APIs
+        'battery': 'Battery Status',
+        'plugins': 'Browser Plugins',
+        'mimeTypes': 'MIME Types',
+        'fonts': 'Installed Fonts',
+        'permissions': 'Permissions API',
+        'webUSB': 'WebUSB',
+        'bluetooth': 'Bluetooth',
+        'gamepad': 'Gamepad',
+        'geolocation': 'Geolocation',
+        'clipboard': 'Clipboard',
+        'credentials': 'Credentials',
+        'payment': 'Payment API',
+        'serial': 'Serial API',
+        'hid': 'WebHID',
+        'xr': 'WebXR',
+        'speech': 'Speech Synthesis',
+        'virtualKeyboard': 'Virtual Keyboard',
+        'idle': 'Idle Detection',
+        'badging': 'Badging API',
+        'storage': 'Storage Manager',
+        'wakeLock': 'Wake Lock',
+        'share': 'Web Share API',
+        'presentation': 'Presentation API',
+        'credentials': 'Credentials API',
+        'pointer': 'Pointer Events',
+        'touch': 'Touch Events',
+        'keyboard': 'Keyboard API',
+        'eyeDropper': 'EyeDropper API',
+        'windowControls': 'Window Controls',
+        'screenDetails': 'Screen Details',
+        'managed': 'Managed Configuration',
+        'ink': 'Ink API',
+        'scheduler': 'Scheduler API',
+        'advertising': 'Advertising ID',
+        'interest': 'Interest Groups',
+        'federated': 'Federated Credentials'
+    };
+
+    // ======================
+    // 3. DATA MANAGEMENT
+    // ======================
+    let state = {
+        spoofedData: {},
+        activeFingerprints: new Set(),
+        tempPermissions: {},
+        lastRotation: Date.now(),
+        sitePermissions: {},
+        randomizedProps: {}
+    };
+
+    // Initialize or load saved state
+    function loadState() {
+        try {
+            const saved = GM_getValue('fpState');
+            if (saved) {
+                state = {
+                    spoofedData: saved.spoofedData || {},
+                    activeFingerprints: new Set(saved.activeFingerprints || []),
+                    tempPermissions: saved.tempPermissions || {},
+                    lastRotation: saved.lastRotation || Date.now(),
+                    sitePermissions: saved.sitePermissions || {},
+                    randomizedProps: saved.randomizedProps || {}
+                };
+            }
+            generateSpoofedData();
+            checkTempPermissions();
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to load state:', e);
+            generateSpoofedData();
+        }
+    }
+
+    // Save current state
+    function saveState() {
+        try {
+            GM_setValue('fpState', {
+                spoofedData: state.spoofedData,
+                activeFingerprints: [...state.activeFingerprints],
+                tempPermissions: state.tempPermissions,
+                lastRotation: state.lastRotation,
+                sitePermissions: state.sitePermissions,
+                randomizedProps: state.randomizedProps
+            });
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to save state:', e);
+        }
+    }
+
+    // Generate random spoofed data
+    function generateSpoofedData() {
+        try {
+            const screenRes = randomScreen();
+            state.spoofedData = {
+                // Navigator
+                userAgent: randomUserAgent(),
+                platform: randomPlatform(),
+                appVersion: navigator.appVersion,
+                product: 'Gecko',
+                productSub: '20030107',
+                vendor: 'Google Inc.',
+                vendorSub: '',
+                buildID: '20200101000000',
+                hardwareConcurrency: randomInt(2, 8),
+                deviceMemory: randomInt(2, 16),
+                maxTouchPoints: 0,
+                cookieEnabled: true,
+                doNotTrack: "unspecified",
+                language: randomLanguage(),
+                languages: [randomLanguage(), 'en-US', 'en'],
+                onLine: true,
+                pdfViewerEnabled: true,
+                webdriver: false,
+                connection: {
+                    downlink: 10,
+                    effectiveType: '4g',
+                    rtt: 100,
+                    saveData: false,
+                    type: 'wifi'
+                },
+
+                // Screen
+                screen: screenRes,
+                screenWidth: screenRes.width,
+                screenHeight: screenRes.height,
+                colorDepth: 24,
+                pixelDepth: 24,
+                availWidth: screenRes.availWidth,
+                availHeight: screenRes.availHeight,
+                availTop: 0,
+                availLeft: 0,
+                devicePixelRatio: randomFloat(1, 2, 1),
+
+                // WebGL
+                gpuVendor: randomGPUVendor(),
+                gpuRenderer: randomGPURenderer(),
+
+                // Fonts
+                fonts: randomFontList(),
+
+                // Other
+                timezone: randomTimezone(),
+                battery: {
+                    charging: Math.random() > 0.5,
+                    level: Math.random(),
+                    chargingTime: Math.random() > 0.5 ? Math.floor(Math.random() * 3600) : 0,
+                    dischargingTime: Math.floor(Math.random() * 7200)
+                }
+            };
+            state.lastRotation = Date.now();
+            saveState();
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to generate spoofed data:', e);
+        }
+    }
+
+    // Check for expired temporary permissions
+    function checkTempPermissions() {
+        try {
+            const now = Date.now();
+            let changed = false;
+
+            for (const [method, perm] of Object.entries(state.tempPermissions)) {
+                if (now > perm.expires) {
+                    delete state.tempPermissions[method];
+                    changed = true;
+                    GM_notification({
+                        title: 'Permission Expired',
+                        text: `Temporary permission for ${fingerprintMethods[method]} has expired`,
+                        timeout: 5000
+                    });
+                }
+            }
+
+            // Check randomized props
+            for (const [prop, data] of Object.entries(state.randomizedProps)) {
+                if (now > data.nextChange) {
+                    randomizeProperty(prop);
+                    changed = true;
+                }
+            }
+
+            if (changed) saveState();
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to check temp permissions:', e);
+        }
+    }
+
+    // ======================
+    // 4. UTILITY FUNCTIONS
+    // ======================
+    function randomUserAgent() {
+        const agents = [
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/120.0',
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.1 Safari/605.1.15'
+        ];
+        return agents[Math.floor(Math.random() * agents.length)];
+    }
+
+    function randomPlatform() {
+        const platforms = ['Win32', 'MacIntel', 'Linux x86_64'];
+        return platforms[Math.floor(Math.random() * platforms.length)];
+    }
+
+    function randomScreen() {
+        const screens = [
+            {width: 1920, height: 1080, availWidth: 1920, availHeight: 1040},
+            {width: 1366, height: 768, availWidth: 1366, availHeight: 728},
+            {width: 1536, height: 864, availWidth: 1536, availHeight: 824},
+            {width: 1440, height: 900, availWidth: 1440, availHeight: 860}
+        ];
+        return screens[Math.floor(Math.random() * screens.length)];
+    }
+
+    function randomTimezone() {
+        const timezones = ['UTC', 'America/New_York', 'Europe/London', 'Asia/Tokyo'];
+        return timezones[Math.floor(Math.random() * timezones.length)];
+    }
+
+    function randomLanguage() {
+        const langs = ['en-US', 'en-GB', 'fr-FR', 'de-DE'];
+        return langs[Math.floor(Math.random() * langs.length)];
+    }
+
+    function randomGPUVendor() {
+        const vendors = ['Intel Inc.', 'NVIDIA Corporation', 'AMD', 'Apple'];
+        return vendors[Math.floor(Math.random() * vendors.length)];
+    }
+
+    function randomGPURenderer() {
+        const renderers = [
+            'Intel Iris OpenGL Engine',
+            'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Direct3D11 vs_5_0 ps_5_0)',
+            'AMD Radeon Pro 5500M OpenGL Engine',
+            'Google SwiftShader'
+        ];
+        return renderers[Math.floor(Math.random() * renderers.length)];
+    }
+
+    function randomFontList() {
+        const fonts = [
+            ['Arial', 'Times New Roman', 'Courier New'],
+            ['Helvetica', 'Georgia', 'Monaco'],
+            ['Verdana', 'Palatino', 'Consolas']
+        ];
+        return fonts[Math.floor(Math.random() * fonts.length)];
+    }
+
+    function randomInt(min, max) {
+        return Math.floor(Math.random() * (max - min + 1)) + min;
+    }
+
+    function randomFloat(min, max, decimals = 2) {
+        return parseFloat((Math.random() * (max - min) + min).toFixed(decimals));
+    }
+
+    function randomizeProperty(prop) {
+        try {
+            const now = Date.now();
+            const changeInterval = 10 * 60 * 1000; // 10 minutes
+
+            switch (prop) {
+                case 'devicePixelRatio':
+                    const newRatio = randomFloat(1, 2, 1);
+                    state.spoofedData.devicePixelRatio = newRatio;
+                    state.randomizedProps[prop] = {
+                        lastChanged: now,
+                        nextChange: now + changeInterval,
+                        value: newRatio
+                    };
+                    break;
+
+                // Add more properties here as needed
+            }
+
+            saveState();
+        } catch (e) {
+            console.error(`[Anti-Fingerprint] Failed to randomize property ${prop}:`, e);
+        }
+    }
+
+    // ======================
+    // 5. PROTECTION CORE
+    // ======================
+    function detectFingerprint(method) {
+        try {
+            if (!state.activeFingerprints.has(method)) {
+                state.activeFingerprints.add(method);
+                saveState();
+
+                console.warn(`[Fingerprint Detected] ${fingerprintMethods[method] || method}`);
+
+                if (state.activeFingerprints.size === 1) {
+                    GM_notification({
+                        title: 'Fingerprint Detected',
+                        text: 'Website is attempting to fingerprint your browser',
+                        timeout: 5000
+                    });
+                }
+            }
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to detect fingerprint:', e);
+        }
+    }
+
+    function getAction(method) {
+        try {
+            // Check for temporary permission first
+            if (state.tempPermissions[method] && Date.now() < state.tempPermissions[method].expires) {
+                return 'allow';
+            }
+
+            // Check if this site has permission
+            const host = window.location.hostname;
+            if (state.sitePermissions[host] && state.sitePermissions[host][method]) {
+                return state.sitePermissions[host][method];
+            }
+
+            return config.defaultAction;
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to get action:', e);
+            return config.defaultAction;
+        }
+    }
+
+    function setTempPermission(method, hours) {
+        try {
+            state.tempPermissions[method] = {
+                expires: Date.now() + (hours * 60 * 60 * 1000),
+                setAt: new Date().toISOString()
+            };
+            saveState();
+
+            GM_notification({
+                title: 'Temporary Permission Granted',
+                text: `${fingerprintMethods[method]} allowed for ${hours} hours`,
+                timeout: 3000
+            });
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to set temp permission:', e);
+        }
+    }
+
+    function setSitePermission(method, action, host = window.location.hostname) {
+        try {
+            if (!state.sitePermissions[host]) {
+                state.sitePermissions[host] = {};
+            }
+            state.sitePermissions[host][method] = action;
+            saveState();
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to set site permission:', e);
+        }
+    }
+
+    // ======================
+    // 6. PROTECTION METHODS
+    // ======================
+    function protectNavigator() {
+    try {
+        // User Agent - use getter only
+        safeDefineProperty(navigator, 'userAgent', {
+            get: () => {
+                if (getAction('userAgent') === 'allow') return navigator.userAgent;
+                detectFingerprint('userAgent');
+                return state.spoofedData.userAgent;
+            }
+        });
+
+        // Platform - use getter only
+        safeDefineProperty(navigator, 'platform', {
+            get: () => {
+                if (getAction('platform') === 'allow') return navigator.platform;
+                detectFingerprint('platform');
+                return state.spoofedData.platform;
+            }
+        });
+
+        // Other properties that can use direct values
+        const navProps = {
+            appVersion: state.spoofedData.userAgent,
+            product: state.spoofedData.product,
+            productSub: state.spoofedData.productSub,
+            vendor: state.spoofedData.vendor,
+            vendorSub: state.spoofedData.vendorSub,
+            buildID: state.spoofedData.buildID,
+            hardwareConcurrency: state.spoofedData.hardwareConcurrency,
+            deviceMemory: state.spoofedData.deviceMemory,
+            maxTouchPoints: state.spoofedData.maxTouchPoints,
+            cookieEnabled: state.spoofedData.cookieEnabled,
+            doNotTrack: state.spoofedData.doNotTrack,
+            language: state.spoofedData.language,
+            languages: [...state.spoofedData.languages],
+            onLine: state.spoofedData.onLine,
+            pdfViewerEnabled: state.spoofedData.pdfViewerEnabled,
+            webdriver: state.spoofedData.webdriver
+        };
+
+        Object.keys(navProps).forEach(prop => {
+            safeDefineProperty(navigator, prop, {
+                value: navProps[prop]
+            });
+        });
+
+        // Connection
+        if ('connection' in navigator) {
+            safeDefineProperty(navigator, 'connection', {
+                value: state.spoofedData.connection
+            });
+        }
+    } catch (e) {
+        console.error('[Anti-Fingerprint] Failed to protect navigator:', e);
+    }
+}
+
+    function protectScreen() {
+    try {
+        safeDefineProperty(window, 'screen', {
+            value: {
+                width: state.spoofedData.screenWidth,
+                height: state.spoofedData.screenHeight,
+                availWidth: state.spoofedData.availWidth,
+                availHeight: state.spoofedData.availHeight,
+                colorDepth: state.spoofedData.colorDepth,
+                pixelDepth: state.spoofedData.pixelDepth,
+                availTop: state.spoofedData.availTop,
+                availLeft: state.spoofedData.availLeft
+            }
+        });
+
+        // Device pixel ratio - use getter only
+        safeDefineProperty(window, 'devicePixelRatio', {
+            get: () => {
+                if (getAction('devicePixelRatio') === 'allow') return window.devicePixelRatio;
+                return state.spoofedData.devicePixelRatio;
+            }
+        });
+    } catch (e) {
+        console.error('[Anti-Fingerprint] Failed to protect screen:', e);
+    }
+}
+    function protectWebGL() {
+        try {
+            if (!window.WebGLRenderingContext) return;
+
+            const getParameter = WebGLRenderingContext.prototype.getParameter;
+            WebGLRenderingContext.prototype.getParameter = function(parameter) {
+                if (getAction('webgl') === 'allow') return getParameter.call(this, parameter);
+
+                detectFingerprint('webgl');
+
+                switch (parameter) {
+                    case 37445: return state.spoofedData.gpuVendor; // UNMASKED_VENDOR_WEBGL
+                    case 37446: return state.spoofedData.gpuRenderer; // UNMASKED_RENDERER_WEBGL
+                    default: return getParameter.call(this, parameter);
+                }
+            };
+
+            const getExtension = WebGLRenderingContext.prototype.getExtension;
+            WebGLRenderingContext.prototype.getExtension = function(name) {
+                if (name === 'WEBGL_debug_renderer_info' && getAction('webgl') !== 'allow') {
+                    return null;
+                }
+                return getExtension.call(this, name);
+            };
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to protect WebGL:', e);
+        }
+    }
+
+    function protectCanvas() {
+        try {
+            const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+            HTMLCanvasElement.prototype.toDataURL = function() {
+                if (getAction('canvas') === 'allow') return origToDataURL.call(this);
+
+                detectFingerprint('canvas');
+                return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z/C/HgAGgwJ/lK3Q6wAAAABJRU5ErkJggg==";
+            };
+
+            const origGetContext = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+                const ctx = origGetContext.call(this, type, attrs);
+                if (type === '2d' && ctx) {
+                    const origFillText = ctx.fillText;
+                    ctx.fillText = function(...args) {
+                        args[1] += Math.random() * 0.01;
+                        args[2] += Math.random() * 0.01;
+                        return origFillText.apply(this, args);
+                    };
+                }
+                return ctx;
+            };
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to protect canvas:', e);
+        }
+    }
+
+    function protectAudio() {
+        try {
+            if (!window.AudioContext) return;
+
+            const origAudioContext = window.AudioContext;
+            window.AudioContext = function() {
+                if (getAction('audioContext') === 'allow') return new origAudioContext();
+
+                detectFingerprint('audioContext');
+                const ctx = new origAudioContext();
+
+                const origCreateAnalyser = ctx.createAnalyser;
+                ctx.createAnalyser = function() {
+                    const analyser = origCreateAnalyser.call(this);
+                    analyser.frequencyBinCount = 2048;
+                    return analyser;
+                };
+
+                return ctx;
+            };
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to protect audio:', e);
+        }
+    }
+
+    function protectFonts() {
+        try {
+            if (!navigator.fonts || !navigator.fonts.query) return;
+
+            navigator.fonts.query = () => {
+                if (getAction('fonts') === 'allow') return navigator.fonts.query();
+
+                detectFingerprint('fonts');
+                return Promise.resolve(state.spoofedData.fonts.map(f => ({
+                    family: f,
+                    postscriptName: f.replace(/\s+/g, '') + '-MT'
+                })));
+            };
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to protect fonts:', e);
+        }
+    }
+
+    function protectTimezone() {
+        try {
+            const origResolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
+            Intl.DateTimeFormat.prototype.resolvedOptions = function() {
+                if (getAction('timezone') === 'allow') return origResolvedOptions.call(this);
+
+                detectFingerprint('timezone');
+                const options = origResolvedOptions.call(this);
+                options.timeZone = state.spoofedData.timezone;
+                return options;
+            };
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to protect timezone:', e);
+        }
+    }
+
+    function protectPlugins() {
+        try {
+            safeDefineProperty(navigator, 'plugins', {
+                value: [{
+                    name: 'PDF Viewer',
+                    filename: 'internal-pdf-viewer',
+                    description: 'Portable Document Format',
+                    length: 1
+                }]
+            });
+
+            safeDefineProperty(navigator, 'mimeTypes', {
+                value: [{
+                    type: 'application/pdf',
+                    suffixes: 'pdf',
+                    description: 'Portable Document Format',
+                    enabledPlugin: navigator.plugins[0]
+                }]
+            });
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to protect plugins:', e);
+        }
+    }
+
+    function protectStorage() {
+        try {
+            // LocalStorage
+            if (getAction('localStorage') !== 'allow') {
+                safeDefineProperty(window, 'localStorage', {
+                    value: {
+                        getItem: () => null,
+                        setItem: () => {},
+                        removeItem: () => {},
+                        clear: () => {},
+                        key: () => null,
+                        length: 0
+                    }
+                });
+            }
+
+            // SessionStorage
+            if (getAction('sessionStorage') !== 'allow') {
+                safeDefineProperty(window, 'sessionStorage', {
+                    value: {
+                        getItem: () => null,
+                        setItem: () => {},
+                        removeItem: () => {},
+                        clear: () => {},
+                        key: () => null,
+                        length: 0
+                    }
+                });
+            }
+
+            // IndexedDB - Can't be directly modified, so we block access instead
+            if (getAction('indexedDB') !== 'allow') {
+                safeDefineProperty(window, 'indexedDB', {
+                    get: () => {
+                        detectFingerprint('indexedDB');
+                        return undefined;
+                    }
+                });
+            }
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to protect storage:', e);
+        }
+    }
+
+    function protectSensors() {
+        try {
+            if (getAction('accelerometer') !== 'allow') {
+                window.DeviceMotionEvent = undefined;
+                window.DeviceOrientationEvent = undefined;
+                window.DeviceProximityEvent = undefined;
+                window.AmbientLightSensor = undefined;
+            }
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to protect sensors:', e);
+        }
+    }
+
+    function protectMiscAPIs() {
+        try {
+            // Battery
+            if ('getBattery' in navigator) {
+                navigator.getBattery = () => {
+                    if (getAction('battery') === 'allow') return navigator.getBattery();
+                    detectFingerprint('battery');
+                    return Promise.resolve(state.spoofedData.battery);
+                };
+            }
+
+            // Geolocation
+            if ('geolocation' in navigator) {
+                const origGeolocation = navigator.geolocation;
+                safeDefineProperty(navigator, 'geolocation', {
+                    value: {
+                        getCurrentPosition: (success, error, options) => {
+                            if (getAction('geolocation') === 'allow') {
+                                return origGeolocation.getCurrentPosition(success, error, options);
+                            }
+                            detectFingerprint('geolocation');
+                            if (error) error(new Error("Geolocation blocked"));
+                        },
+                        watchPosition: (success, error, options) => {
+                            if (getAction('geolocation') === 'allow') {
+                                return origGeolocation.watchPosition(success, error, options);
+                            }
+                            detectFingerprint('geolocation');
+                            if (error) error(new Error("Geolocation blocked"));
+                            return -1;
+                        },
+                        clearWatch: (id) => {
+                            if (getAction('geolocation') === 'allow') {
+                                return origGeolocation.clearWatch(id);
+                            }
+                        }
+                    }
+                });
+            }
+
+            // Clipboard
+            if ('clipboard' in navigator) {
+                const origClipboard = navigator.clipboard;
+                safeDefineProperty(navigator, 'clipboard', {
+                    value: {
+                        readText: () => {
+                            if (getAction('clipboard') === 'allow') return origClipboard.readText();
+                            detectFingerprint('clipboard');
+                            return Promise.reject("Clipboard blocked");
+                        },
+                        writeText: (text) => {
+                            if (getAction('clipboard') === 'allow') return origClipboard.writeText(text);
+                            return Promise.reject("Clipboard blocked");
+                        },
+                        read: () => {
+                            if (getAction('clipboard') === 'allow') return origClipboard.read();
+                            return Promise.reject("Clipboard blocked");
+                        },
+                        write: (data) => {
+                            if (getAction('clipboard') === 'allow') return origClipboard.write(data);
+                            return Promise.reject("Clipboard blocked");
+                        }
+                    }
+                });
+            }
+
+            // WebUSB
+            if ('usb' in navigator && getAction('webUSB') !== 'allow') {
+                safeDefineProperty(navigator, 'usb', {
+                    value: {
+                        getDevices: () => Promise.reject("WebUSB blocked"),
+                        requestDevice: () => Promise.reject("WebUSB blocked")
+                    }
+                });
+            }
+
+            // Bluetooth
+            if ('bluetooth' in navigator && getAction('bluetooth') !== 'allow') {
+                safeDefineProperty(navigator, 'bluetooth', {
+                    value: {
+                        requestDevice: () => Promise.reject("Bluetooth blocked")
+                    }
+                });
+            }
+
+            // Gamepad
+            if ('getGamepads' in navigator && getAction('gamepad') !== 'allow') {
+                safeDefineProperty(navigator, 'getGamepads', {
+                    value: () => []
+                });
+            }
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to protect misc APIs:', e);
+        }
+    }
+
+    // Safe property definition that won't throw errors
+  function safeDefineProperty(obj, prop, descriptor) {
+    try {
+        if (prop in obj) {
+            // Remove conflicting attributes if we have a getter/setter
+            const newDescriptor = {...descriptor};
+
+            if ('get' in newDescriptor || 'set' in newDescriptor) {
+                delete newDescriptor.value;
+                delete newDescriptor.writable;
+            } else {
+                newDescriptor.writable = false;
+            }
+
+            newDescriptor.configurable = false;
+
+            Object.defineProperty(obj, prop, newDescriptor);
+        }
+    } catch (e) {
+        console.error(`[Anti-Fingerprint] Failed to define property ${prop}:`, e);
+        // Fallback - try to modify the property without strict configuration
+        try {
+            if ('value' in descriptor) {
+                obj[prop] = descriptor.value;
+            }
+        } catch (e2) {
+            console.error(`[Anti-Fingerprint] Complete failure for ${prop}:`, e2);
+        }
+    }
+}
+
+    function initializeProtections() {
+        if (!config.protectionEnabled) return;
+
+        try {
+            protectNavigator();
+            protectScreen();
+            protectWebGL();
+            protectCanvas();
+            protectAudio();
+            protectFonts();
+            protectTimezone();
+            protectPlugins();
+            protectStorage();
+            protectSensors();
+            protectMiscAPIs();
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to initialize protections:', e);
+        }
+    }
+
+    // ======================
+    // 7. USER INTERFACE
+    // ======================
+    function createUI() {
+        try {
+            GM_registerMenuCommand("🛡️ Fingerprint Dashboard", showDashboard);
+            GM_registerMenuCommand("🔄 Rotate Fingerprint", rotateFingerprint);
+            GM_registerMenuCommand(config.protectionEnabled ? "🔓 Disable Protection" : "🔒 Enable Protection", toggleProtection);
+            GM_registerMenuCommand("🔒 Allow Current Site", allowCurrentSite);
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to create UI:', e);
+        }
+    }
+
+   function showDashboard() {
+    try {
+        // Remove existing dashboard if it exists
+        const existingDashboard = document.querySelector('.fp-dashboard');
+        if (existingDashboard) {
+            existingDashboard.remove();
+        }
+
+        const style = `
+                .fp-dashboard {
+    position: fixed;
+    top: 20px;
+    right: 20px;
+    width: 600px;
+    max-height: 80vh;
+    background: var(--fp-bg, white);
+    border: 1px solid var(--fp-border, #ddd);
+    box-shadow: 0 0 20px rgba(0,0,0,0.2);
+    z-index: 999999;
+    padding: 20px;
+    overflow-y: auto;
+    font-family: Arial, sans-serif;
+    border-radius: 8px;
+    color: var(--fp-text, #333); /* Added text color variable */
+}
+.fp-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--fp-border-light, #eee);
+}
+.fp-title {
+    font-size: 20px;
+    font-weight: bold;
+    color: var(--fp-text-heading, #333);
+}
+.fp-close {
+    cursor: pointer;
+    font-size: 24px;
+    color: var(--fp-text-muted, #999);
+}
+.fp-close:hover {
+    color: var(--fp-text-muted-hover, #666);
+}
+.fp-status {
+    margin-bottom: 20px;
+    padding: 12px;
+    background: var(--fp-bg-light, #f8f8f8);
+    border-radius: 6px;
+    font-size: 14px;
+    color: var(--fp-text, #333);
+}
+.fp-status strong {
+    color: var(--fp-primary, #2196F3);
+}
+.fp-list {
+    max-height: 400px;
+    overflow-y: auto;
+    margin-bottom: 20px;
+    border: 1px solid var(--fp-border-light, #eee);
+    border-radius: 6px;
+    background: var(--fp-bg, white);
+}
+.fp-item {
+    padding: 10px 15px;
+    border-bottom: 1px solid var(--fp-border-light, #eee);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: var(--fp-text, #333);
+}
+.fp-item:last-child {
+    border-bottom: none;
+}
+.fp-method {
+    flex-grow: 1;
+    margin-right: 15px;
+}
+.fp-controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.fp-btn {
+    padding: 5px 10px;
+    border: 1px solid var(--fp-border, #ddd);
+    background: var(--fp-bg-light, #f9f9f9);
+    cursor: pointer;
+    border-radius: 4px;
+    font-size: 12px;
+    min-width: 60px;
+    text-align: center;
+    color: var(--fp-text, #333);
+}
+.fp-btn:hover {
+    background: var(--fp-bg-light-hover, #eee);
+}
+.fp-btn.active {
+    background: var(--fp-success, #4CAF50);
+    color: white;
+    border-color: var(--fp-success, #4CAF50);
+}
+.fp-btn.active:hover {
+    background: var(--fp-success-hover, #43A047);
+}
+.fp-temp-perm {
+    background: var(--fp-warning, #FFC107);
+    color: var(--fp-text-dark, #333);
+    border-color: var(--fp-warning-border, #FFA000);
+}
+.fp-temp-perm:hover {
+    background: var(--fp-warning-hover, #FFB300);
+}
+.fp-site-perm {
+    background: var(--fp-purple, #9C27B0);
+    color: white;
+    border-color: var(--fp-purple-border, #7B1FA2);
+}
+.fp-site-perm:hover {
+    background: var(--fp-purple-hover, #7B1FA2);
+}
+.fp-actions {
+    margin-top: 20px;
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.fp-btn-primary {
+    background: var(--fp-primary, #2196F3);
+    color: white;
+    border: none;
+    padding: 8px 16px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+}
+.fp-btn-primary:hover {
+    background: var(--fp-primary-hover, #1976D2);
+}
+.fp-btn-danger {
+    background: var(--fp-danger, #F44336);
+}
+.fp-btn-danger:hover {
+    background: var(--fp-danger-hover, #D32F2F);
+}
+.fp-perm-time {
+    font-size: 12px;
+    color: var(--fp-text-muted, #666);
+    margin-top: 3px;
+}
+.fp-tabs {
+    display: flex;
+    margin-bottom: 15px;
+    border-bottom: 1px solid var(--fp-border, #ddd);
+}
+.fp-tab {
+    padding: 8px 16px;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    color: var(--fp-text, #333);
+}
+.fp-tab.active {
+    border-bottom-color: var(--fp-primary, #2196F3);
+    font-weight: bold;
+}
+
+/* Dark mode variables */
+@media (prefers-color-scheme: dark) {
+    :root {
+        --fp-bg: #1e1e1e;
+        --fp-bg-light: #2d2d2d;
+        --fp-bg-light-hover: #3d3d3d;
+        --fp-border: #444;
+        --fp-border-light: #333;
+        --fp-text: #e0e0e0;
+        --fp-text-heading: #ffffff;
+        --fp-text-muted: #aaa;
+        --fp-text-muted-hover: #ccc;
+        --fp-text-dark: #222;
+    }
+}
+            `;
+
+        const dashboard = document.createElement('div');
+        dashboard.className = 'fp-dashboard';
+        dashboard.innerHTML = `
+            <style>${style}</style>
+            <div class="fp-header">
+                <div class="fp-title">Fingerprint Protection Dashboard</div>
+                <div class="fp-close">×</div>
+            </div>
+            <div class="fp-status">
+                Protection: <strong>${config.protectionEnabled ? 'ENABLED' : 'DISABLED'}</strong>
+                | Detected Methods: <strong>${state.activeFingerprints.size}</strong>
+                | Next Rotation: <strong>${new Date(state.lastRotation + (config.dataRotationInterval * 60 * 1000)).toLocaleTimeString()}</strong>
+            </div>
+            <div class="fp-tabs">
+                <div class="fp-tab active" data-tab="methods">Methods</div>
+                <div class="fp-tab" data-tab="site">Site Settings</div>
+            </div>
+            <div id="fp-methods-tab">
+                ${Object.entries(fingerprintMethods).map(([key, desc]) => `
+                <div class="fp-item">
+                    <div class="fp-method">
+                        <div>${desc}</div>
+                        ${state.tempPermissions[key] && Date.now() < state.tempPermissions[key].expires ? `
+                        <div class="fp-perm-time">
+                            Temp allowed until ${new Date(state.tempPermissions[key].expires).toLocaleTimeString()}
+                        </div>
+                        ` : ''}
+                        ${state.sitePermissions[window.location.hostname]?.[key] ? `
+                        <div class="fp-perm-time">
+                            Allowed on this site
+                        </div>
+                        ` : ''}
+                    </div>
+                    <div class="fp-controls">
+                        <button class="fp-btn ${getAction(key) === 'block' ? 'active' : ''}" data-action="block" data-method="${key}">Block</button>
+                        <button class="fp-btn ${getAction(key) === 'spoof' ? 'active' : ''}" data-action="spoof" data-method="${key}">Spoof</button>
+                        <button class="fp-btn ${state.tempPermissions[key] && Date.now() < state.tempPermissions[key].expires ? 'fp-temp-perm active' : ''}" data-action="temp" data-method="${key}">Temp</button>
+                        <button class="fp-btn ${state.sitePermissions[window.location.hostname]?.[key] ? 'fp-site-perm active' : ''}" data-action="site" data-method="${key}">Site</button>
+                    </div>
+                </div>
+                `).join('')}
+                <div class="fp-actions">
+                    <button class="fp-btn-primary" data-action="rotate">🔄 Rotate Fingerprint</button>
+                    <button class="fp-btn-primary" data-action="reset">🧹 Clear Detections</button>
+                    <button class="fp-btn-primary ${config.protectionEnabled ? 'fp-btn-danger' : ''}" data-action="toggle">
+                        ${config.protectionEnabled ? '🔓 Disable Protection' : '🔒 Enable Protection'}
+                    </button>
+                </div>
+            </div>
+            <div id="fp-site-tab" style="display:none">
+                <div class="fp-status">
+                    Current site: <strong>${window.location.hostname}</strong>
+                </div>
+                <div class="fp-list">
+                    <div class="fp-item">
+                        <div class="fp-method">
+                            <div>Allow all fingerprinting on this site</div>
+                            <div class="fp-perm-time">
+                                Will be remembered until you clear it
+                            </div>
+                        </div>
+                        <div class="fp-controls">
+                            <button class="fp-btn-primary" data-action="allow-site">🔒 Allow This Site</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(dashboard);
+
+        // Fade in the dashboard
+        setTimeout(() => {
+            dashboard.style.opacity = '1';
+        }, 10);
+
+        // Close button functionality
+        dashboard.querySelector('.fp-close').addEventListener('click', () => {
+            dashboard.style.opacity = '0';
+            setTimeout(() => dashboard.remove(), 200);
+        });
+
+        // Tab switching functionality
+        dashboard.querySelectorAll('.fp-tab').forEach(tab => {
+            tab.addEventListener('click', () => {
+                dashboard.querySelectorAll('.fp-tab').forEach(t => t.classList.remove('active'));
+                tab.classList.add('active');
+
+                const tabName = tab.getAttribute('data-tab');
+                document.getElementById('fp-methods-tab').style.display = tabName === 'methods' ? 'block' : 'none';
+                document.getElementById('fp-site-tab').style.display = tabName === 'site' ? 'block' : 'none';
+            });
+        });
+
+        // Button event delegation
+        dashboard.addEventListener('click', (e) => {
+            const button = e.target.closest('[data-action]');
+            if (!button) return;
+
+            const action = button.getAttribute('data-action');
+            const method = button.getAttribute('data-method');
+
+            switch (action) {
+                case 'block':
+                case 'spoof':
+                    delete state.tempPermissions[method];
+                    config.defaultAction = action;
+                    saveState();
+                    initializeProtections();
+                    showDashboard();
+                    break;
+
+                case 'temp':
+                    const hours = prompt(`Allow ${fingerprintMethods[method]} for how many hours?`, config.tempPermissionDuration);
+                    if (hours && !isNaN(hours)) {
+                        setTempPermission(method, parseFloat(hours));
+                        showDashboard();
+                    }
+                    break;
+
+                case 'site':
+                    const host = window.location.hostname;
+                    const current = state.sitePermissions[host] && state.sitePermissions[host][method];
+                    const newAction = current ? null : 'allow';
+                    setSitePermission(method, newAction, host);
+                    showDashboard();
+                    break;
+
+                case 'rotate':
+                    generateSpoofedData();
+                    showDashboard();
+                    GM_notification({
+                        title: 'Fingerprint Rotated',
+                        text: 'New random fingerprint generated',
+                        timeout: 3000
+                    });
+                    break;
+
+                case 'reset':
+                    state.activeFingerprints.clear();
+                    saveState();
+                    showDashboard();
+                    GM_notification({
+                        title: 'Detections Cleared',
+                        text: 'All fingerprint detections have been reset',
+                        timeout: 3000
+                    });
+                    break;
+
+                case 'toggle':
+                    config.protectionEnabled = !config.protectionEnabled;
+                    initializeProtections();
+                    showDashboard();
+                    GM_notification({
+                        title: `Protection ${config.protectionEnabled ? 'Enabled' : 'Disabled'}`,
+                        text: `Fingerprint protection is now ${config.protectionEnabled ? 'ON' : 'OFF'}`,
+                        timeout: 3000
+                    });
+                    break;
+
+                case 'allow-site':
+                    const siteHost = window.location.hostname;
+                    if (!state.sitePermissions[siteHost]) {
+                        state.sitePermissions[siteHost] = {};
+                    }
+                    Object.keys(fingerprintMethods).forEach(m => {
+                        state.sitePermissions[siteHost][m] = 'allow';
+                    });
+                    saveState();
+                    showDashboard();
+                    GM_notification({
+                        title: 'Site Allowed',
+                        text: `All fingerprinting allowed on ${siteHost}`,
+                        timeout: 3000
+                    });
+                    break;
+            }
+        });
+
+        // Escape key to close
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && dashboard) {
+                dashboard.querySelector('.fp-close').click();
+            }
+        });
+
+    } catch (e) {
+        console.error('[Anti-Fingerprint] Failed to show dashboard:', e);
+    }
+}
+
+    function rotateFingerprint() {
+        try {
+            generateSpoofedData();
+            GM_notification({
+                title: 'Fingerprint Rotated',
+                text: 'New random fingerprint generated',
+                timeout: 3000
+            });
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to rotate fingerprint:', e);
+        }
+    }
+
+    function toggleProtection() {
+        try {
+            config.protectionEnabled = !config.protectionEnabled;
+            initializeProtections();
+            GM_notification({
+                title: `Protection ${config.protectionEnabled ? 'Enabled' : 'Disabled'}`,
+                text: `Fingerprint protection is now ${config.protectionEnabled ? 'ON' : 'OFF'}`,
+                timeout: 3000
+            });
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to toggle protection:', e);
+        }
+    }
+
+    function allowCurrentSite() {
+        try {
+            const host = window.location.hostname;
+            if (!state.sitePermissions[host]) {
+                state.sitePermissions[host] = {};
+            }
+            Object.keys(fingerprintMethods).forEach(method => {
+                state.sitePermissions[host][method] = 'allow';
+            });
+            saveState();
+            GM_notification({
+                title: 'Site Allowed',
+                text: `All fingerprinting allowed on ${host}`,
+                timeout: 3000
+            });
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Failed to allow current site:', e);
+        }
+    }
+
+    // ======================
+    // 8. INITIALIZATION
+    // ======================
+    function init() {
+        try {
+            loadState();
+            initializeProtections();
+            createUI();
+
+            // Check for data rotation periodically
+            setInterval(() => {
+                try {
+                    const now = Date.now();
+                    if (now - state.lastRotation > config.dataRotationInterval * 60 * 1000) {
+                        generateSpoofedData();
+                    }
+                    checkTempPermissions();
+                } catch (e) {
+                    console.error('[Anti-Fingerprint] Interval check failed:', e);
+                }
+            }, 60000); // Check every minute
+
+            console.log('[Ultimate Anti-Fingerprint] Protection active');
+        } catch (e) {
+            console.error('[Anti-Fingerprint] Initialization failed:', e);
+        }
+    }
+
+    // Start the script
+    init();
+})();
